@@ -2,7 +2,7 @@
 
 Provides access to common system variables, such as CPU type and speed, and the available amount of memory.
 
-This is the Exponential fork of [zetacomponents/SystemInformation](https://github.com/zetacomponents/SystemInformation),
+This is the Exponential Components fork of [zetacomponents/SystemInformation](https://github.com/zetacomponents/SystemInformation),
 maintained by 7x (se7en.x) and the Exponential Foundation for Exponential and anyone else
 who uses the Zeta Components SystemInformation component on current PHP versions. All credit for the
 component goes to the Zeta Components authors listed in `composer.json` and `CREDITS`;
