@@ -47,18 +47,96 @@ class ezcSystemInfoTest extends ezcTestCase
     {
         $info = ezcSystemInfo::getInstance();
         $cpuType = $info->cpuType;
-        $haveCpuVendor = preg_match( '/AMD|Intel|Cyrix/', $cpuType ) ? true : false;
 
-        if ( !is_string( $cpuType ) || $cpuType=='' || !$haveCpuVendor )
-        {
-            self::fail( 'CPU type was not determined correctly' );
-        }
+        // Any vendor and model is accepted (AMD, Intel, Hygon, Zhaoxin, VIA,
+        // ARM, Apple, Ampere ...): the type is a single line of text that
+        // names something, without surrounding white space.
+        self::assertIsString( $cpuType, 'CPU type was not determined correctly' );
+        self::assertNotSame( '', trim( $cpuType ), 'CPU type was not determined correctly' );
+        self::assertSame( trim( $cpuType ), $cpuType, 'CPU type has surrounding white space' );
+        self::assertDoesNotMatchRegularExpression( '/[\x00-\x1f\x7f]/', $cpuType, 'CPU type contains control characters' );
+        self::assertMatchesRegularExpression( '/[A-Za-z]/', $cpuType, 'CPU type names no vendor or model' );
+    }
+
+    /**
+     * Returns true if PHP runs on an x86 machine.
+     *
+     * @return bool
+     */
+    private static function isX86()
+    {
+        return (bool)preg_match( '/^(x86|i[3-6]86|amd64)/i', php_uname( 'm' ) );
+    }
+
+    /**
+     * Returns a Linux reader filled from the fixture files in tests/data/linux.
+     *
+     * @param string $cpuinfo file name of the /proc/cpuinfo fixture
+     * @param string $sysCpu name of the sysfs cpu fixture directory, or a name that does not exist
+     * @return ezcSystemInfoLinuxReader
+     */
+    private static function linuxReaderFromFixture( $cpuinfo, $sysCpu = 'no-sys-cpu' )
+    {
+        $dir = __DIR__ . '/data/linux';
+        $class = new ReflectionClass( 'ezcSystemInfoLinuxReader' );
+        $reader = $class->newInstanceWithoutConstructor();
+        $method = $class->getMethod( 'getOsInfo' );
+        $method->setAccessible( true );
+        self::assertTrue( $method->invoke( $reader, "$dir/$cpuinfo", "$dir/meminfo", "$dir/$sysCpu" ) );
+        return $reader;
+    }
+
+    public static function linuxCpuinfoFixtures()
+    {
+        return array(
+            'aarch64 Neoverse-N1' => array( 'cpuinfo-aarch64-neoverse-n1', 2, 'ARM Neoverse-N1' ),
+            'aarch64 unknown implementer' => array( 'cpuinfo-aarch64-unknown-implementer', 4, 'ARM implementer 0x99 part 0x123' ),
+            'armv7 Raspberry Pi' => array( 'cpuinfo-armv7-raspberry-pi', 4, 'ARMv7 Processor rev 4 (v7l)' ),
+            'armv6 old kernel' => array( 'cpuinfo-armv6-hardware-only', 1, 'ARMv6-compatible processor rev 7 (v6l)' ),
+            'x86_64 Hygon' => array( 'cpuinfo-x86_64-hygon', 2, 'Hygon C86 7185 32-core Processor' ),
+            'riscv64 SiFive' => array( 'cpuinfo-riscv64-sifive', 4, 'sifive,u74-mc' ),
+            'ppc64le POWER9' => array( 'cpuinfo-ppc64le-power9', 2, 'POWER9 (raw), altivec supported' ),
+        );
+    }
+
+    /**
+     * @dataProvider linuxCpuinfoFixtures
+     */
+    public function testLinuxReaderCpuinfoFixture( $cpuinfo, $cpuCount, $cpuType )
+    {
+        $reader = self::linuxReaderFromFixture( $cpuinfo );
+        $this->assertSame( $cpuCount, $reader->getCpuCount() );
+        $this->assertSame( $cpuType, $reader->cpuType() );
+        $this->assertSame( 8039772 * 1024, $reader->memorySize() );
+    }
+
+    public function testLinuxReaderX86SpeedFromCpuinfo()
+    {
+        $reader = self::linuxReaderFromFixture( 'cpuinfo-x86_64-hygon', 'sys-cpu' );
+        $this->assertSame( 2000.0, $reader->cpuSpeed() );
+    }
+
+    public function testLinuxReaderArmSpeedFromCpufreq()
+    {
+        $reader = self::linuxReaderFromFixture( 'cpuinfo-aarch64-neoverse-n1', 'sys-cpu' );
+        $this->assertSame( 2100.0, $reader->cpuSpeed() );
+    }
+
+    public function testLinuxReaderArmWithoutCpufreqHasNoSpeed()
+    {
+        $reader = self::linuxReaderFromFixture( 'cpuinfo-aarch64-neoverse-n1' );
+        $this->assertNull( $reader->cpuSpeed() );
     }
 
     public function testSystemInfoCpuSpeedTest()
     {
         $info = ezcSystemInfo::getInstance();
         $cpuSpeed = $info->cpuSpeed;
+
+        if ( $cpuSpeed === null && !self::isX86() )
+        {
+            self::markTestSkipped( 'This ' . php_uname( 'm' ) . ' system reports no CPU clock speed (no "cpu MHz" in /proc/cpuinfo and no cpufreq, or Apple silicon).' );
+        }
 
         if ( !is_float($cpuSpeed) || $cpuSpeed <= 0 )
         {
