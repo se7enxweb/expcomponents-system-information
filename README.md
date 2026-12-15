@@ -35,11 +35,11 @@ The suite runs on every push for PHP 7.4, 8.0, 8.1, 8.2, 8.3, 8.4, 8.5 and 8.6.
 
 ## PHP 8.6 compatibility
 
-Release 1.1.4 is tested on PHP 8.6.
+Release 1.1.5 is tested on PHP 8.6.
 
 ### Why it runs on PHP 8.6
 
-The test suite (13 tests) passes on PHP 8.6 and on PHP 8.5 with error reporting at
+The test suite (23 tests) passes on PHP 8.6 and on PHP 8.5 with error reporting at
 `-1` and every deprecation, notice and warning turned into a test error. Every file in
 `src/` and `tests/` passes `php -l` on PHP 7.4, 8.0 and 8.6. The repository has no static
 analysis configuration, so none was run.
@@ -49,17 +49,34 @@ analysis configuration, so none was run.
 Nothing in `src/` needed to change: the run raised no deprecation from the component's
 code. Only the CI matrix gained PHP 8.6.
 
+Since 1.1.5 the readers also work on CPUs other than x86:
+
+- The Linux reader counts the CPUs by their `processor` lines and names the CPU from
+  `CPU implementer` and `CPU part` (as `lscpu` does) when `/proc/cpuinfo` has no
+  `model name`, as on 64 bit ARM; older ARM, MIPS, POWER, RISC-V and s390 fields are
+  used too, and the machine type last. Without `cpu MHz` the speed comes from cpufreq.
+- The macOS reader works on macOS 11 and later (it gave up on every release after 10.x)
+  and on Apple silicon: it reads `sysctl` first and asks `system_profiler` only for what
+  is missing.
+- The CPU type test accepts any vendor and model (it only accepted AMD, Intel and Cyrix)
+  and checks that the type is one trimmed line of text. Samples of `/proc/cpuinfo` from
+  aarch64, ARMv6, ARMv7, x86_64 (Hygon), RISC-V and POWER9 systems are tested on every run.
+- The workflow also runs the suite on PHP 8.0 and 8.6 on ARM Linux (`ubuntu-24.04-arm`)
+  and on macOS (`macos-latest`, Apple silicon).
+
 ### PHP 8.6 changes that matter here
 
-The component reads `/proc` on Linux, reads `/var/run/dmesg.boot` on FreeBSD, calls `defaults` and
-`system_profiler` on macOS and `reg query` on Windows through `shell_exec()`, and reports
+The component reads `/proc` and `/sys` on Linux, reads `/var/run/dmesg.boot` on FreeBSD, calls `defaults`,
+`sysctl` and `system_profiler` on macOS and `reg query` on Windows through `shell_exec()`, and reports
 PHP settings and the loaded accelerator extensions. It uses neither the backtick operator,
 the non-canonical casts, `__sleep()`/`__wakeup()`, nor null as an array offset.
 
 ### Where problems could still come up
 
-- Only the Linux reader runs in the tests. The FreeBSD, macOS and Windows readers have no
-  automatic test on PHP 8.6 and depend on the output format of the system commands.
+- The FreeBSD and Windows readers have no automatic test on PHP 8.6 and depend on the
+  output format of the system commands.
+- The CPU clock speed is null where the system does not report one: ARM Linux without
+  cpufreq (common in virtual machines) and Apple silicon. The speed test skips there.
 - `shell_exec()` may be disabled (`disable_functions`), and then those readers return
   nothing.
 - Accelerator detection depends on which extensions (OPcache, APCu and others) are loaded
