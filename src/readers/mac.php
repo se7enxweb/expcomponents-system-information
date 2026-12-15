@@ -140,118 +140,183 @@ class ezcSystemInfoMacReader extends ezcSystemInfoReader
      *
      * Returns true if it was able to scan the system or false if it failed.
      *
+     * The values are read with sysctl (machdep.cpu.brand_string, hw.packages,
+     * hw.cpufrequency, hw.memsize), which works on Intel Macs and on Apple
+     * silicon alike. system_profiler is only asked for what sysctl did not
+     * report. Apple silicon reports no clock speed, so the CPU speed stays
+     * null there.
+     *
      * @return bool
      */
     private function getOsInfo()
     {
         // System profiler does not have all of these options for older releases than 10.4 of Mac OS X, so we only go forward if we have
-        // version 10.4.x and up.
-        $macOSXInfo = shell_exec( "defaults read /System/Library/CoreServices/SystemVersion 'ProductVersion'" );
-        $versionArray  = explode( ".", $macOSXInfo );
-        $compatibleVersion = ( $versionArray[0] == 10 and $versionArray[1] >= 4 );
+        // version 10.4.x and up (macOS 11 and later included).
+        $macOSXInfo = trim( (string)shell_exec( "defaults read /System/Library/CoreServices/SystemVersion 'ProductVersion' 2>/dev/null" ) );
+        if ( $macOSXInfo === '' )
+        {
+            $macOSXInfo = trim( (string)shell_exec( "sw_vers -productVersion 2>/dev/null" ) );
+        }
+        $versionArray = explode( ".", $macOSXInfo );
+        $major = (int)$versionArray[0];
+        $minor = isset( $versionArray[1] ) ? (int)$versionArray[1] : 0;
+        $compatibleVersion = ( $major > 10 || ( $major == 10 && $minor >= 4 ) );
         if ( !$compatibleVersion )
         {
             return false;
         }
-        
-        $macInfo = array(); 
+
+        $cpuType = self::sysctl( 'machdep.cpu.brand_string' );
+        $packages = self::sysctl( 'hw.packages' );
+        $frequency = self::sysctl( 'hw.cpufrequency' );
+        $memSize = self::sysctl( 'hw.memsize' );
+
+        $cpuSpeed = null;
+        if ( ctype_digit( $frequency ) && (int)$frequency > 0 )
+        {
+            // hw.cpufrequency is in Hz; we are displaying in MHz
+            $cpuSpeed = (float)$frequency / 1000000;
+        }
+        $memBytes = ( ctype_digit( $memSize ) && (int)$memSize > 0 ) ? (int)$memSize : null;
+        $cpuCount = ( ctype_digit( $packages ) && (int)$packages > 0 ) ? (int)$packages : null;
+
+        if ( $cpuType === '' || $cpuCount === null || $memBytes === null )
+        {
+            $macInfo = self::systemProfilerHardwareInfo();
+            if ( $cpuType === '' && isset( $macInfo['cpu_type'] ) )
+            {
+                $cpuType = trim( $macInfo['cpu_type'] );
+            }
+            if ( $cpuType === '' && isset( $macInfo['chip_type'] ) )
+            {
+                $cpuType = trim( $macInfo['chip_type'] );
+            }
+            if ( $cpuCount === null && isset( $macInfo['packages'] ) && (int)$macInfo['packages'] > 0 )
+            {
+                $cpuCount = (int)$macInfo['packages'];
+            }
+            if ( $cpuSpeed === null && isset( $macInfo['current_processor_speed'] ) &&
+                 preg_match( "#^([0-9]+([\.|,][0-9]*)?) *([a-zA-Z]+)#", $macInfo['current_processor_speed'], $matches ) )
+            {
+                $cpuSpeed = (float)str_replace( ',', '.', $matches[1] );
+                if ( strtolower( $matches[3] ) == 'ghz' )
+                {
+                    $cpuSpeed *= 1000;
+                }
+            }
+            if ( $memBytes === null && isset( $macInfo['physical_memory'] ) &&
+                 preg_match( "#^([0-9]+) *([a-zA-Z]+)#", $macInfo['physical_memory'], $matches ) )
+            {
+                $memBytes = (int)$matches[1];
+                $unit = strtolower( $matches[2] );
+                if ( $unit == 'kb' )
+                {
+                    $memBytes *= 1024;
+                }
+                else if ( $unit == 'mb' )
+                {
+                    $memBytes *= 1024*1024;
+                }
+                else if ( $unit == 'gb' )
+                {
+                    $memBytes *= 1024*1024*1024;
+                }
+            }
+        }
+
+        if ( $cpuType === '' )
+        {
+            $cpuType = trim( php_uname( 'm' ) );
+        }
+        if ( $cpuType !== '' )
+        {
+            $this->cpuType[] = $cpuType;
+            $this->validProperties['cpu_type'] = $this->cpuType;
+        }
+
+        if ( $cpuCount !== null )
+        {
+            $this->cpuCount = $cpuCount;
+            $this->validProperties['cpu_count'] = $this->cpuCount;
+        }
+
+        if ( $cpuSpeed !== null && $cpuSpeed > 0 )
+        {
+            $this->cpuSpeed[] = $cpuSpeed;
+            $this->validProperties['cpu_speed'] = $this->cpuSpeed;
+        }
+
+        if ( $memBytes !== null )
+        {
+            $this->memorySize = $memBytes;
+            $this->validProperties['memory_size'] = $this->memorySize;
+        }
+
+        return true;
+    }
+
+    /**
+     * Returns the value of the sysctl variable $name, or an empty string.
+     *
+     * @param string $name
+     * @return string
+     */
+    private static function sysctl( $name )
+    {
+        return trim( (string)shell_exec( 'sysctl -n ' . escapeshellarg( $name ) . ' 2>/dev/null' ) );
+    }
+
+    /**
+     * Returns the hardware values system_profiler reports, keyed by name.
+     *
+     * Intel Macs report cpu_type and current_processor_speed, Apple silicon
+     * reports chip_type instead.
+     *
+     * @return array(string=>string)
+     */
+    private static function systemProfilerHardwareInfo()
+    {
+        $macInfo = array();
         $supportedElements = array ( "cpu_type",
-                                     "current_processor_speed", 
+                                     "chip_type",
+                                     "current_processor_speed",
                                      // "machine_name", We don't support this yet.
                                      // "number_processors", /* Number CPU cores */ This is not reported as of yet
                                      "packages", /* Number of physical CPUS */
                                      "physical_memory" );
-        $allValuesDetected = false;
-        
-        $hwInfo = shell_exec( "system_profiler -xml -detailLevel mini SPHardwareDataType" );
+
+        $hwInfo = (string)shell_exec( "system_profiler -xml -detailLevel mini SPHardwareDataType 2>/dev/null" );
         // Prevent XML reader error when shell_exec returns nothing
-        if ( empty( trim( $hwInfo ) ) )
+        if ( trim( $hwInfo ) === '' || !class_exists( 'XMLReader' ) )
         {
-            return false;
+            return $macInfo;
         }
 
         $reader = new XMLReader();
         $reader->XML( $hwInfo );
 
-        while ( $reader->read() )
+        while ( @$reader->read() )
         {
-            if ( $reader->nodeType != XMLReader::END_ELEMENT and ( $reader->name == "key" ) )
+            if ( $reader->nodeType == XMLReader::ELEMENT && $reader->name == "key" )
             {
-                $reader->read();
-                $key = $reader->value;
-                if ( is_string( $key ) and in_array( $key, $supportedElements ) )
+                $key = trim( $reader->readString() );
+                if ( !in_array( $key, $supportedElements ) || isset( $macInfo[$key] ) )
                 {
-                    do
-                    {
-                        $reader->read();
-                        if ( $reader->name == "string" or $reader->name == "integer" )
-                        {
-                            $reader->read();
-                            $macInfo[$key] = $reader->value;
-                        }
-                    } while ( $reader->nodeType != XMLReader::ELEMENT and $reader->nodeType != XMLReader::TEXT );
-
-                    foreach ( $supportedElements as $element )
-                    {
-                        $allValuesDetected = array_key_exists( $element, $macInfo );
-                    }
-
-                    if ( $allValuesDetected )
-                    {
-                        break;
-                    }
+                    continue;
+                }
+                // The value is the next element after the key.
+                while ( @$reader->read() && $reader->nodeType != XMLReader::ELEMENT )
+                {
+                }
+                if ( $reader->name == "string" || $reader->name == "integer" )
+                {
+                    $macInfo[$key] = $reader->readString();
                 }
             }
         }
-        
-        $this->cpuType[] = $macInfo['cpu_type'];
-        $this->validProperties['cpu_type'] = $this->cpuType;
-        
-        $this->cpuCount = (int)$macInfo['packages'];
-        $this->validProperties['cpu_count'] = $this->cpuCount;
-        
-        preg_match( "#^([0-9]+([\.|,][0-9]*)?) *([a-zA-Z]+)#", $macInfo['current_processor_speed'], $matches );
-        $cpuSpeed = (float)$matches[1];
-        $speedUnit = strtolower( $matches[3] );
-        unset( $matches );
-        
-        // We are displaying in MHz
-        if ( $speedUnit == 'mhz' )
-        {
-            $cpuSpeed *= 1;
-        }
-        else if ( $speedUnit == 'ghz' )
-        {
-            $cpuSpeed *= 1000;
-        }
-        $this->cpuSpeed[] = $cpuSpeed;
-        $this->validProperties['cpu_speed'] = $this->cpuSpeed;
-        
-        if ( preg_match( "#^([0-9]+) *([a-zA-Z]+)#", $macInfo['physical_memory'], $matches ) )
-        {
-            $memBytes = (int)$matches[1];
-            $unit = strtolower( $matches[2] );
-            if ( $unit == 'kb' )
-            {
-                $memBytes *= 1024;
-            }
-            else if ( $unit == 'mb' )
-            {
-                $memBytes *= 1024*1024;
-            }
-            else if ( $unit == 'gb' )
-            {
-                $memBytes *= 1024*1024*1024;
-            }
-        }
-        else
-        {
-            $memBytes = (int)$memBytes;
-        }
-        $this->memorySize = $memBytes;
-        $this->validProperties['memory_size'] = $this->memorySize;
+        $reader->close();
 
-        return true;
+        return $macInfo;
     }
 
     /**
@@ -276,12 +341,16 @@ class ezcSystemInfoMacReader extends ezcSystemInfoReader
      */
     public function cpuSpeed()
     {
+        if ( $this->cpuSpeed === null )
+        {
+            return null;
+        }
         $totalSpeed = 0;
         foreach ( $this->cpuSpeed as $speed )
         {
             $totalSpeed += $speed;
         }
-        return $totalSpeed/$this->cpuCount;
+        return $totalSpeed/count( $this->cpuSpeed );
     }
 
     /**
@@ -293,7 +362,7 @@ class ezcSystemInfoMacReader extends ezcSystemInfoReader
      */
     public function cpuType()
     {
-        return $this->cpuType[0];
+        return $this->cpuType[0] ?? null;
     }
 
     /**
