@@ -1,3 +1,22 @@
+1.1.5 - Tuesday 15 December 2026
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+- Fixed: The Linux reader reports the CPU count, type and speed on ARM and
+  other non-x86 systems, whose /proc/cpuinfo has no "model name" or "cpu
+  MHz": the count from the "processor" lines, the type from the CPU
+  implementer and part (or the fields older ARM, MIPS, POWER, RISC-V and
+  s390 kernels write, or the machine type), the speed from cpufreq.
+- Fixed: The macOS reader works on macOS 11 and later and on Apple silicon.
+  It reads sysctl first and asks system_profiler only for what is missing;
+  a missing speed or memory size is null instead of raising warnings.
+- Updated: The CPU type test accepts any vendor and model, not only AMD,
+  Intel and Cyrix. The speed test skips on a non-x86 system that reports no
+  clock speed. New tests read /proc/cpuinfo samples from several
+  architectures.
+- Added: The workflow runs the suite on PHP 8.0 and 8.6 on ARM Linux and
+  on macOS.
+
+
 1.1.4 - Tuesday 15 December 2026
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
